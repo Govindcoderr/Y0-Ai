@@ -1,0 +1,33 @@
+python-dotenv
+openai
+langchain-core
+langchain
+langchain-community
+langchain-groq
+streamlit
+requests
+groq
+langgraph
+pydantic
+anthropic
+asyncio
+fastapi
+uvicorn
+elasticsearch==8.13.0
+
+
+## ask 
+chromadb-client          
+langchain
+langchain-ollama
+langchain-huggingface
+langchain-text-splitters
+langchain-groq
+sentence-transformers
+beautifulsoup4
+aiohttp
+
+#langsmith for tracing
+langsmith
+langchain-openai
+

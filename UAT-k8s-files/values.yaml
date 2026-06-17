@@ -1,0 +1,67 @@
+replicaCount: 1
+
+image:
+  repository: 215446238650.dkr.ecr.ap-south-1.amazonaws.com/y0/ai_chatbot  # ECR repository URI
+  tag: "UAT_1" # Placeholder tag; will be replaced in CI/CD pipeline
+  pullPolicy: IfNotPresent
+
+container:
+  name: y0-ai # Container name
+  ports:
+    - name: http
+      containerPort: 8000  # Container port
+    
+
+service:
+  name: y0-ai-service-uat  # Service name
+  type: NodePort
+  ports:
+    - name: http
+      port: 8000 # Service port
+      targetPort: 8000  # Target port in the container
+    
+  annotations:
+    alb.ingress.kubernetes.io/healthcheck-path: /health
+
+labels:
+  app: y0-ai
+
+resources:
+  requests:
+    cpu: "100m"
+    memory: "256Mi"
+  limits:
+    cpu: "200m"
+    memory: "256Mi"
+
+probes:
+  startup:
+    httpGet:
+        path: /health
+        port: http
+    failureThreshold: 5
+    initialDelaySeconds: 20
+    periodSeconds: 10
+  liveness:
+    httpGet:
+      path: /health
+      port: http
+    failureThreshold: 5
+    initialDelaySeconds: 30
+    periodSeconds: 30
+  readiness:
+    httpGet:
+      path: /health
+      port: http
+    failureThreshold: 5
+    initialDelaySeconds: 20
+    periodSeconds: 10
+
+progressDeadlineSeconds: 180
+
+podAnnotations: {}
+podLabels: {}
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
