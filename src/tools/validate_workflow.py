@@ -268,14 +268,16 @@ def validate_branch_structure(workflow: SimpleWorkflow) -> List[str]:
             if branch_count > 2:
                 issues.append(
                     f"IF node '{node.name}' has {branch_count} branches — "
-                    f"must be exactly 2 (true/false). Remove extra connection(s) "
+                    f"must be at most 2 (true/false). Remove extra connection(s) "
                     f"or convert to a SWITCH node."
                 )
-            elif branch_count < 2:
+            elif branch_count == 0:
                 issues.append(
-                    f"IF node '{node.name}' has only {branch_count} branch(es) — "
-                    f"needs both true and false branches connected."
+                    f"IF node '{node.name}' has no branches connected — "
+                    f"connect at least one outcome (true and/or false)."
                 )
+            # branch_count == 1 is valid: the user only described one outcome,
+            # the other branch is intentionally left unconnected.
 
         if node_type_upper == "SWITCH":
             conditions = node.parameters.get("conditions", {})

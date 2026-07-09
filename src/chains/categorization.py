@@ -1,64 +1,12 @@
-# # chains/categorization.py
-# from langchain_core.prompts import ChatPromptTemplate
-# from langchain_core.language_models import BaseChatModel
-# from langchain_core.output_parsers import PydanticOutputParser
-# from pydantic import BaseModel, Field
-# from typing import List
-# from ..types.categorization import WorkflowTechnique, PromptCategorization, TECHNIQUE_DESCRIPTIONS
-
-# class CategorizationOutput(BaseModel):
-#     techniques: List[WorkflowTechnique] = Field(description="List of workflow techniques")
-#     confidence: float = Field(description="Confidence score 0-1")
-#     reasoning: str = Field(description="Explanation of the categorization")
-
-# async def categorize_prompt(llm: BaseChatModel, user_prompt: str) -> PromptCategorization:
-#     """Categorize user prompt into workflow techniques"""
-    
-#     parser = PydanticOutputParser(pydantic_object=CategorizationOutput)
-    
-#     techniques_text = "\n".join([
-#         f"- {tech.value}: {desc}" 
-#         for tech, desc in TECHNIQUE_DESCRIPTIONS.items()
-#     ])
-    
-#     prompt = ChatPromptTemplate.from_messages([
-#         ("system", """You are an expert workflow automation analyzer. 
-#         Analyze the user's prompt and identify which workflow techniques are needed.
-
-# Available Techniques:
-# {techniques}
-
-# Identify 0-5 relevant techniques with confidence score (0-1).
-
-# {format_instructions}"""),
-#         ("human", "{user_prompt}")
-#     ])
-    
-#     chain = prompt | llm | parser
-    
-#     result = await chain.ainvoke({
-#         "user_prompt": user_prompt,
-#         "techniques": techniques_text,
-#         "format_instructions": parser.get_format_instructions()
-#     })
-    
-#     return PromptCategorization(
-#         techniques=result.techniques,
-#         confidence=result.confidence,
-#         reasoning=result.reasoning
-#     )
-
-
-
 
 # chains/categorization.py
 import json
 import re
-from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.language_models import BaseChatModel
 from typing import List, Optional
 from ..types.categorization import WorkflowTechnique, PromptCategorization, TECHNIQUE_DESCRIPTIONS
 from src.tracker.token_tracker import TokenTracker
+from langchain_core.messages import SystemMessage, HumanMessage
 
 
 def _extract_json(text: str) -> dict:
@@ -100,8 +48,7 @@ async def categorize_prompt(
     )
     valid_values = [t.value for t in WorkflowTechnique]
 
-    prompt = ChatPromptTemplate.from_messages([
-        ("system", f"""You are a workflow automation analyzer.
+    system_prompt = f"""You are a workflow automation analyzer.
 Identify which techniques are needed for the user's request.
 
 Available techniques:
@@ -113,16 +60,19 @@ Respond with ONLY a valid JSON object — no markdown, no explanation:
   "confidence": 0.9,
   "reasoning": "brief explanation"
 }}
+techniques must be values from: {valid_values}"""
 
-techniques must be values from: {valid_values}"""),
-        ("human", "{user_prompt}"),
-    ])
 
     try:
-        chain = prompt | llm
-        result = await chain.ainvoke({"user_prompt": user_prompt})
+        
+        result = await llm.ainvoke([
+            SystemMessage(content=system_prompt),
+             HumanMessage(content=user_prompt),
+            ])
+
         if token_tracker:
             token_tracker.record("discovery_categorization", result)
+
         content = result.content if hasattr(result, "content") else str(result)
         data = _extract_json(content)
 

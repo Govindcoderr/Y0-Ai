@@ -26,9 +26,10 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from elasticsearch import Elasticsearch, NotFoundError, ConnectionError as ESConnectionError
+from ..types.workflow import get_properties_for_role, _infer_output_type
 
 from ..types.nodes import NodeSearchResult, NodeDetails
-from ..utils.node_normalizer import normalize_nodes, normalize_node
+from ..utils.es_utils.node_normalizer import normalize_nodes, normalize_node
 from ..types.workflow import register_node_types
 from ..utils.config import Config
 from src.error_handle.exceptions import ElasticsearchUnavailableError
@@ -273,7 +274,7 @@ class NodeSearchEngine:
             print(f"❌ get_node_raw('{name}') failed: {e}")
             return {}
 
-    def get_node_details(self, node_name: str, version: int = 1) -> Optional[NodeDetails]:
+    def get_node_details(self, node_name: str, version: int = 1, role: Optional[str] = None) -> Optional[NodeDetails]:
         node = self.get_node_raw(node_name)
         if not node:
             results = self.search_by_name(node_name, limit=1)
@@ -281,11 +282,14 @@ class NodeSearchEngine:
                 node = self.get_node_raw(results[0].name)
         if not node:
             return None
+        
+        
+        effective_role = role or _infer_output_type(node_name)
         return NodeDetails(
             name=node.get("name", ""),
             display_name=node.get("displayName", ""),
             description=node.get("description", ""),
-            properties=node.get("properties", []),
+            properties=get_properties_for_role(node_name, effective_role),
             inputs=[],
             outputs=[],
             version=_get_latest_version(node),

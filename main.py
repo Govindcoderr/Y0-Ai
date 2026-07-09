@@ -13,10 +13,10 @@ import httpx
 from src.error_handle.error_classifier import classify_llm_error, error_user_message
 from src.error_handle.error_classifier import make_error_payload
 from src.error_handle.exceptions import YZeroError
-from src.utils.node_loader import fetch_nodes_from_api
+from src.utils.es_utils.node_loader import fetch_nodes_from_api
 # from src.utils.node_normalizer import load_and_normalize_nodes
-from src.utils.es_indexer import reindex_all
-from src.utils.es_loader import load_nodes_from_es
+from src.utils.es_utils.es_indexer import reindex_all
+from src.utils.es_utils.es_loader import load_nodes_from_es
 from src.utils.config import Config
 from src.utils.workflow_analysis import clean_model_response
 from fastapi.responses import StreamingResponse
@@ -571,7 +571,7 @@ async def get_workflow(workflow_id: str):
 #         "es_available": getattr(orchestrator.search_engine, "_es_available", False),
 #     }
  
-@app.get("/admin/es-status", tags=["y0 build"])
+@app.get("/admin/es-status", tags=["Y0-Elastic"])
 async def es_status():
     """Check Elasticsearch connection and index stats."""
     if not orchestrator:
@@ -592,6 +592,113 @@ async def es_status():
         return {"es_available": False, "error": str(e)}
 
 
+@app.post("/admin/sync-nodes",tags=["Y0-Elastic"])
+async def sync_nodes_to_es():
+    """
+    Standalone node sync endpoint.
+
+    Mirrors exactly what NodeSearchEngine.__init__ does at orchestrator
+    startup: fetch → normalize → dedupe → push to Elasticsearch.
+
+    Independent of orchestrator startup — callable anytime, no restart needed.
+    Also attempts to (re)connect to ES if it wasn't available at boot time.
+    """
+    if not orchestrator:
+        raise HTTPException(status_code=503, detail="Orchestrator not ready")
+
+    sync_started = time.time()
+    search_engine = orchestrator.search_engine
+
+    # ── STEP 1: Fetch fresh nodes from the backend API ─────────────────────
+    nodes_api_url = Config.NODES_API_URL
+    if not nodes_api_url:
+        raise HTTPException(
+            status_code=400,
+            detail="NODES_API_URL is not configured — cannot sync nodes",
+        )
+
+    raw_nodes = await fetch_nodes_from_api(nodes_api_url)
+
+    if not raw_nodes:
+        raise HTTPException(
+            status_code=502,
+            detail="Fetched 0 nodes from NODES_API_URL — aborting sync to avoid wiping the index",
+        )
+
+    # ── STEP 2: Normalize + dedupe — SAME logic NodeSearchEngine.__init__ uses ─
+    from utils.es_utils.node_normalizer import normalize_nodes
+    from src.types.workflow import register_node_types
+
+    normalized = normalize_nodes(raw_nodes)
+
+    def _latest_version(node: dict) -> int:
+        v = node.get("version", 1)
+        if isinstance(v, list):
+            valid = [int(x) for x in v if x is not None]
+            return max(valid) if valid else 1
+        try:
+            return int(v or 1)
+        except (TypeError, ValueError):
+            return 1
+
+    deduped_map = {}
+    for node in normalized:
+        name = node.get("name", "")
+        if not name:
+            continue
+        cached = deduped_map.get(name)
+        if not cached or _latest_version(node) > _latest_version(cached):
+            deduped_map[name] = node
+    deduped_nodes = list(deduped_map.values())
+
+    # ── STEP 3: Reconnect to ES if it wasn't available at boot/last attempt ──
+    if not getattr(search_engine, "_es_available", False):
+        try:
+            from elasticsearch import Elasticsearch
+
+            es_url, es_user, es_pass = Config.es_url, Config.es_user, Config.es_pass
+            es_client = (
+                Elasticsearch(es_url, basic_auth=(es_user, es_pass), verify_certs=False,
+                               request_timeout=60, retry_on_timeout=True, max_retries=2)
+                if es_user and es_pass else
+                Elasticsearch(es_url, request_timeout=60, retry_on_timeout=True, max_retries=2)
+            )
+
+            if es_client.ping():
+                search_engine._es = es_client
+                search_engine._es_available = True
+                search_engine._ensure_index()
+                print(f"🔌 Reconnected to Elasticsearch at {es_url}")
+            else:
+                print("⚠️  ES still unreachable — sync will update in-memory state only")
+        except Exception as e:
+            print(f"⚠️  ES reconnect attempt failed: {e}")
+
+    # ── STEP 4: Push normalized+deduped nodes into ES (upsert by name) ──────
+    es_indexed = False
+    if getattr(search_engine, "_es_available", False):
+        try:
+            await reindex_all(search_engine, deduped_nodes)
+            es_indexed = True
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"ES reindex failed: {e}")
+
+    # ── STEP 5: Refresh in-memory search engine + orchestrator state ────────
+    search_engine.node_types = deduped_nodes
+    search_engine._by_name = {n.get("name", ""): n for n in deduped_nodes}
+    register_node_types(deduped_nodes)
+    orchestrator.node_types = deduped_nodes
+
+    elapsed = round(time.time() - sync_started, 2)
+
+    return {
+        "status": "ok",
+        "nodes_fetched": len(raw_nodes),
+        "nodes_indexed": len(deduped_nodes),
+        "es_available": getattr(search_engine, "_es_available", False),
+        "pushed_to_es": es_indexed,
+        "elapsed_seconds": elapsed,
+    }
 
 
 

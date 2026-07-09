@@ -31,7 +31,7 @@ from src.tools.connect_nodes import create_connect_nodes_tool
 from src.tools.update_parameters import create_update_parameters_tool
 from src.tools.validate_workflow import create_validate_workflow_tool
 from src.tools.resolve_node_type import create_resolve_node_type_tool
-from src.types.coordination import CoordinationLogEntry, create_builder_metadata, create_modifier_metadata
+from src.types.coordination import CoordinationLogEntry, create_builder_metadata, create_modifier_metadata ,create_configurator_metadata
 from src.types.workflow import SimpleWorkflow
 from datetime import datetime
 import json
@@ -525,7 +525,7 @@ class WorkflowBuilderOrchestrator:
             }
     
         _,_, configurator_tools = self._create_request_tools(workflow)
-        configurator = ConfiguratorAgent(self.llm, configurator_tools)
+        configurator = ConfiguratorAgent(self.llm, configurator_tools, search_engine=self.search_engine)
         try:
             result = await configurator.configure_workflow(state)
         except Exception as e:
@@ -550,8 +550,7 @@ class WorkflowBuilderOrchestrator:
         # The configurator summary IS the setup instructions text
         configurator_output = result.get("summary", "")
     
-        from src.types.coordination import CoordinationLogEntry, create_configurator_metadata
-        from datetime import datetime
+
     
         log_entry = CoordinationLogEntry(
             phase="configurator",

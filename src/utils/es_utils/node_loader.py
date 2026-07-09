@@ -8,7 +8,7 @@ import httpx
 import os
 from typing import List, Dict, Any
 from .node_normalizer import normalize_nodes
-from .config import Config
+from ..config import Config
 
 async def fetch_nodes_from_api(api_url: str = None) -> List[Dict[str, Any]]:
     """

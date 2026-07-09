@@ -13,7 +13,7 @@ Zero hardcoding — all inference is keyword-based and data-driven.
 import json
 import os
 from typing import List, Dict, Any, Optional 
-from .config import Config
+from ..config import Config
 
 
 
@@ -52,24 +52,6 @@ def _infer_node_type(node: Dict[str, Any]) -> List[str]:
 
     return resolved
 
-
-def _extract_properties(node: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """
-    Unified properties list — handles all formats:
-    - New format: 'properties' key present → return as-is
-    - JSONL format: merge 'actions' + 'triggers' arrays
-    """
-    if "properties" in node:
-        return node["properties"] or []
-
-    props = []
-    for field in node.get("actions") or []:
-        if isinstance(field, dict):
-            props.append(field)
-    for field in node.get("triggers") or []:
-        if isinstance(field, dict):
-            props.append(field)
-    return props
 
 
 def _extract_aliases(node: Dict[str, Any]) -> List[str]:
@@ -117,12 +99,9 @@ def normalize_node(node: Dict[str, Any]) -> Dict[str, Any]:
     if fmt == "node_types_json":
         node["_normalized"] = True
         node["_source_format"] = "node_types_json"
-        existing = node.get("nodeType", "action")
-        node["nodeType"] = existing if isinstance(existing, list) else [existing]
         return node
 
     node_type_list = _infer_node_type(node)   # ← seedha backend ke 'node_types' se
-    properties = _extract_properties(node)
     aliases = _extract_aliases(node)
 
     canonical_name = node.get("type", node.get("name", "")).strip()
@@ -138,10 +117,12 @@ def normalize_node(node: Dict[str, Any]) -> Dict[str, Any]:
         "icon":         node.get("icon", ""),
         "category_id":  node.get("category_id"),
         "category_name": node.get("category_name", ""),
-        "properties":   properties,
+
         "actions":      node.get("actions") or [],
         "triggers":     node.get("triggers") or [],
         "conditional":  node.get("conditional") or [],
+        "transformation": node.get("transformation") or [],
+
         "codex": {
             "alias": aliases,
         },

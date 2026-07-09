@@ -38,28 +38,6 @@ services:
       es:
         condition: service_healthy
 
-  # ── FastAPI Backend ────────────────────────────────────────────
-  backend:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    container_name: yzero_backend
-    env_file: .env                          # reads GROQ_API_KEY and others from .env
-    environment:
-      - ELASTICSEARCH_URL=http://es:9200    # override so backend talks to es container
-      - ES_NODE_INDEX=yzero_nodes
-      # - KIBANA_HOSTS=http://kibana:5601
-    ports:
-      - "8000:8000"
-    depends_on:
-      es:
-        condition: service_healthy          # wait until ES is ready before starting
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://localhost:8000/health || exit 1"]
-      interval: 15s
-      timeout: 5s
-      retries: 5
 
 volumes:
   esdata:

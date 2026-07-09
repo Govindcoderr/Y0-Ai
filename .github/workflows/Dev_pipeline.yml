@@ -1,0 +1,212 @@
+name: Y0 AI-Ask Dev CI/CD Pipeline
+
+on:
+  pull_request:
+    branches:
+      - develop
+    types:
+      - closed
+
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  AWS_REGION: ap-south-1
+  AWS_ACCOUNT_ID: "215446238650"
+  ECR_REPOSITORY: "y0/ai_chatbot"
+  ECR_REGISTRY: "215446238650.dkr.ecr.ap-south-1.amazonaws.com"
+
+  EKS_CLUSTER_NAME: "Y0-Dev-eks"
+  K8S_NAMESPACE: "dev"
+  HELM_RELEASE: "dev"
+  HELM_CHART_PATH: "./Dev-k8s-files"
+  HELM_VALUES_FILE: "./Dev-k8s-files/values.yaml"
+  DOCKERFILE_APP: "./Dockerfile_Dev_App_Service"
+
+  NOTIFY_SUCCESS: "c_bpanwar@yotta.com,c_tmishra@yotta.com,c_nsahasane@yotta.com,c_rarockiaraj@yotta.com,c_rsoni@yotta.com,c_aagawade@yotta.com,c_jatinyadav@yotta.com,c_kkgautam@yotta.com"
+  NOTIFY_FAILURE: "c_bpanwar@yotta.com,c_tmishra@yotta.com,c_nsahasane@yotta.com,c_rarockiaraj@yotta.com,c_rsoni@yotta.com,c_aagawade@yotta.com,c_jatinyadav@yotta.com,c_kkgautam@yotta.com"
+
+jobs:
+
+  auth:
+    if: github.event.pull_request.merged == true || github.event_name == 'workflow_dispatch'
+    name: Step 1 - AWS Authentication
+    runs-on: self-hosted
+
+    steps:
+      - name: Checkout develop
+        uses: actions/checkout@v4
+        with:
+          ref: develop
+
+      - name: Verify branch
+        run: |
+          BRANCH=$(git rev-parse --abbrev-ref HEAD)
+          echo "Checked out branch: $BRANCH"
+          if [ "$BRANCH" != "develop" ]; then
+            echo "Not on develop branch. Skipping."
+            exit 1
+          fi
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::215446238650:role/GitHubActionsEKSRole
+          aws-region: ${{ env.AWS_REGION }}
+
+  build:
+    name: Step 2 - Build & Push Image
+    runs-on: self-hosted
+    needs: auth
+    outputs:
+      image_tag: ${{ steps.tag.outputs.image_tag }}
+
+    steps:
+      - name: Checkout develop
+        uses: actions/checkout@v4
+        with:
+          ref: develop
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::215446238650:role/GitHubActionsEKSRole
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        run: |
+          aws ecr get-login-password --region "${AWS_REGION}" \
+            | docker login --username AWS --password-stdin "${ECR_REGISTRY}"
+
+      - name: Compute next tag from ECR (Dev_<n>)
+        id: tag
+        run: |
+          set -euo pipefail
+          TAGS=$(aws ecr list-images \
+            --repository-name "${ECR_REPOSITORY}" \
+            --filter tagStatus=TAGGED \
+            --query 'imageIds[].imageTag' \
+            --output text || true)
+
+          LAST_NUM=$(printf '%s\n' ${TAGS} \
+            | grep -E '^Dev_[0-9]+$' \
+            | sed 's/^Dev_//' \
+            | sort -n \
+            | tail -1 || true)
+
+          if [ -z "${LAST_NUM:-}" ]; then LAST_NUM=0; fi
+          NEXT_NUM=$((LAST_NUM + 1))
+          NEXT_TAG="Dev_${NEXT_NUM}"
+
+          echo "image_tag=${NEXT_TAG}" >> "$GITHUB_OUTPUT"
+          echo "NEXT_TAG=${NEXT_TAG}" >> "$GITHUB_ENV"
+          echo "Computed image tag: ${NEXT_TAG}"
+
+      - name: Build & Push Docker image (native ARM64)
+        run: |
+          docker build \
+            -t "${ECR_REGISTRY}/${ECR_REPOSITORY}:${NEXT_TAG}" \
+            -f "${DOCKERFILE_APP}" .
+          docker push "${ECR_REGISTRY}/${ECR_REPOSITORY}:${NEXT_TAG}"
+
+  deploy:
+    name: Step 3 - Deploy to EKS
+    runs-on: self-hosted
+    needs: build
+    environment:
+      name: dev-deploy
+
+    steps:
+      - name: Checkout develop
+        uses: actions/checkout@v4
+        with:
+          ref: develop
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::215446238650:role/GitHubActionsEKSRole
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Update kubeconfig for EKS
+        run: |
+          aws eks update-kubeconfig --region "${AWS_REGION}" --name "${EKS_CLUSTER_NAME}"
+
+      - name: Ensure namespace exists
+        run: |
+          kubectl get ns "${K8S_NAMESPACE}" >/dev/null 2>&1 || kubectl create ns "${K8S_NAMESPACE}"
+
+      - name: Update image tag in values.yaml
+        run: |
+          sed -i 's|^\([[:space:]]*tag:[[:space:]]*\).*|\1"'"${{ needs.build.outputs.image_tag }}"'"|' "${HELM_VALUES_FILE}"
+
+      - name: Render Helm manifests to dist/compiled.yaml
+        run: |
+          mkdir -p dist
+          helm template "${HELM_RELEASE}" "${HELM_CHART_PATH}" \
+            -n "${K8S_NAMESPACE}" \
+            -f "${HELM_VALUES_FILE}" \
+          > dist/compiled.yaml
+
+      - name: Apply to EKS
+        run: |
+          kubectl apply -n "${K8S_NAMESPACE}" -f dist/compiled.yaml
+
+      - name: Wait for rollout
+        run: |
+          set -euo pipefail
+          DEPLOY_NAME=$(awk '
+            $0 ~ /^kind:[[:space:]]*Deployment/ { inDep=1; next }
+            inDep && $1=="name:" { print $2; exit }
+          ' dist/compiled.yaml)
+
+          kubectl rollout status -n "${K8S_NAMESPACE}" "deployment/${DEPLOY_NAME}" --timeout=10m
+          kubectl get deploy,svc -n "${K8S_NAMESPACE}" -l app.kubernetes.io/instance="${HELM_RELEASE}"
+
+  notify:
+    name: Email Notification
+    runs-on: self-hosted
+    needs: [build, deploy]
+    if: always()
+
+    steps:
+      - name: Checkout develop
+        uses: actions/checkout@v4
+        with:
+          ref: develop
+
+      - name: Notify Build Failure
+        if: needs.build.result == 'failure'
+        env:
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASSWORD }}
+          FROM_ADDRESS: ${{ secrets.FROM_ADDRESS }}
+          IMAGE_TAG: "App: ${{ needs.build.outputs.image_tag || 'unknown' }}"
+        run: python send_notification.py "BUILD_FAILED" || true
+
+      - name: Notify Deployment Success
+        if: needs.build.result == 'success' && needs.deploy.result == 'success'
+        env:
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASSWORD }}
+          FROM_ADDRESS: ${{ secrets.FROM_ADDRESS }}
+          IMAGE_TAG: "App: ${{ needs.build.outputs.image_tag || 'unknown' }}"
+        run: python send_notification.py "DEPLOY_SUCCESS" || true
+
+      - name: Notify Deployment Failure
+        if: needs.build.result == 'success' && needs.deploy.result == 'failure'
+        env:
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASSWORD }}
+          FROM_ADDRESS: ${{ secrets.FROM_ADDRESS }}
+          IMAGE_TAG: "App: ${{ needs.build.outputs.image_tag || 'unknown' }}"
+        run: python send_notification.py "DEPLOY_FAILED" || true

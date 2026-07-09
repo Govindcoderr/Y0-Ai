@@ -99,6 +99,8 @@ def _infer_output_type(node_type: str) -> str:
 def resolve_node_role(node: "WorkflowNode", is_start_node: bool) -> str:
     registry_type = _infer_output_type(node.type)
 
+    # Non-start nodes can NEVER be a trigger regardless of registry.
+    # Position in the workflow always wins.
     if not is_start_node:
         if registry_type == "conditional" or node.role == "conditional":
             return "conditional"
@@ -106,10 +108,21 @@ def resolve_node_role(node: "WorkflowNode", is_start_node: bool) -> str:
             return "transformation"
         return "action"
 
+    # ── Start node ────────────────────────────────────────────────
+    # If the node has ANY trigger capability, treat it as a trigger
+    # when placed first. This covers hybrid nodes like GMAIL, SLACK,
+    # MICROSOFT TEAMS etc. that have both actions[] and triggers[].
+    if _node_has_triggers(node.type):
+        return "trigger"
+
+    # Pure action/conditional/transformation start nodes keep their type.
     if registry_type in ("trigger", "action", "conditional", "transformation"):
         return registry_type
+
+    # LLM-assigned role as last resort.
     if node.role in ("trigger", "action", "conditional", "transformation"):
         return node.role
+
     return "action"
 
 
@@ -180,6 +193,15 @@ def _extract_defaults(node_type: str) -> Dict[str, Any]:
         if not name:
             continue
         if f.get("type") in ("authentication", "baseSelector"):
+            continue
+        # Skip any field gated behind a sibling condition — only the
+        # Configurator (which resolves branches in dependency order) is
+        # allowed to populate these.
+        if (f.get("displayOptions") or {}).get("show"):
+            continue
+        # Skip nested repeating groups here too — Configurator's
+        # resolve_schema() handles these recursively and correctly.
+        if f.get("type") == "array" and isinstance(f.get("fields"), list) and f["fields"]:
             continue
         default_val = f.get("default")
         if default_val is None or default_val == "":
@@ -328,6 +350,39 @@ def _build_node_geometry(
         ],
     }
     return dimensions, handle_bounds
+
+
+
+ROLE_TO_ARRAY_KEY = {
+    "trigger": "triggers",
+    "action": "actions",
+    "conditional": "conditional",
+    "transformation": "transformation",
+}
+
+def get_properties_for_role(node_type: str, role: str) -> List[Dict[str, Any]]:
+    """
+    Return ONLY the fields relevant to the node's CURRENT role in the workflow.
+
+    Hybrid nodes (e.g. GMAIL: has both actions + triggers) show different
+    fields depending on whether they're playing trigger or action in this
+    specific workflow position — resolve_node_role() already decides that
+    per-instance, so properties must be selected the same way, not merged.
+    """
+    node_data = _get_node_data(node_type)
+    array_key = ROLE_TO_ARRAY_KEY.get(role, "actions")
+    fields = node_data.get(array_key) or []
+
+    # Fallback: if the resolved role's array is empty but another array has
+    # fields (mis-tagged catalog entry), don't return nothing — try actions
+    # first (most common), then any non-empty array, rather than silently
+    # giving zero properties to the LLM/resolver.
+    if not fields:
+        for fallback_key in ("actions", "triggers", "transformation", "conditional"):
+            fallback_fields = node_data.get(fallback_key) or []
+            if fallback_fields:
+                return fallback_fields
+    return fields
 
 
 # ═══════════════════════════════════════════════════════════════════

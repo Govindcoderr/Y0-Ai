@@ -44,7 +44,7 @@ class Config:
     
     # Agent Configuration
     MAX_ITERATIONS = int(os.getenv("MAX_ITERATIONS"))
-    MAX_BUILDER_ITERATIONS = 12
+    MAX_BUILDER_ITERATIONS = 15
     MAX_MODIFIER_ITERATIONS = 10
     MAX_CONFIGURATOR_ITERATIONS = 10
     

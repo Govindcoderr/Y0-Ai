@@ -15,7 +15,7 @@ from src.tools.connect_nodes import create_connect_nodes_tool
 from src.tools.search_nodes import create_search_nodes_tool
 from src.tools.validate_workflow import create_validate_workflow_tool
 from src.types.workflow import SimpleWorkflow
-from src.utils.node_loader import fetch_nodes_from_api
+from utils.es_utils.node_loader import fetch_nodes_from_api
 from src.utils.workflow_analysis import count_connections
 
 load_dotenv()

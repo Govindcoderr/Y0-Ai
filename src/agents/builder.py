@@ -593,6 +593,9 @@ Request: {user_input}"""),
             result = await t.ainvoke(tool_args) if hasattr(t, "ainvoke") else t.invoke(tool_args)
             return str(result)
         except Exception as e:
+            import traceback
+            full_trace = traceback.format_exc()
+            print(f"   ❌ Tool error ({tool_name}):\n{full_trace}") 
             return f"Tool error ({tool_name}): {e}"
 
     def _extract_last_user_message(self, state: Dict[str, Any]) -> str:
