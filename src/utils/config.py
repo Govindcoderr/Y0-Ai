@@ -18,12 +18,7 @@ TOOL_CAPABLE_MODELS = {
 
 # ── Models jo SIRF single HumanMessage accept karte hain ───────
 # (text classification / audio — chat ke liye invalid)
-_INVALID_CHAT_MODELS = {
-    "whisper-large-v3",
-    "whisper-large-v3-turbo",
-    "distil-whisper-large-v3-en",
-    "openai/gpt-oss-120b",   # text classification model — chat completions ke liye nahi
-}
+
 
 DEFAULT_TOOL_MODEL  = "llama-3.3-70b-versatile"
 DEFAULT_FAST_MODEL  = "llama-3.3-70b-versatile"
@@ -38,18 +33,19 @@ class Config:
     Q0_tools_URL = os.getenv("Q0_tools_URL", "").strip()
     Q0_dummy_KEY = os.getenv("Q0_API_KEY", "dummy").strip()
     Q0_TOOLS_MODEL = os.getenv("Q0_TOOLS_MODEL", "gpt-oss-120b").strip()
-    Q0_MAX_TOKENS = int(os.getenv("Q0_MAX_TOKENS").strip())
+    Q0_MAX_TOKENS = int(os.getenv("Q0_MAX_TOKENS", "1024").strip())
+    Q0_TOP_P = float(os.getenv("Q0_TOP_P", "0.9").strip())
 
     # LLM Configuration
     GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
     LLM_MODEL = os.getenv("LLM_MODEL", "").strip()
     LLM_TEMPERATURE = float(os.getenv("LLM_TEMPERATURE", "0.2"))
-    LLM_MODEL_FAST = os.getenv("LLM_MODEL", "").strip()
+    LLM_MODEL_FAST = os.getenv("LLM_MODEL_FAST", "").strip() or LLM_MODEL
     
     # Agent Configuration
     MAX_ITERATIONS = int(os.getenv("MAX_ITERATIONS"))
-    MAX_BUILDER_ITERATIONS = 12
-    MAX_MODIFIER_ITERATIONS = 12
+    MAX_BUILDER_ITERATIONS = 15
+    MAX_MODIFIER_ITERATIONS = 10
     MAX_CONFIGURATOR_ITERATIONS = 10
     
     # Workflow Configuration

@@ -19,6 +19,18 @@ You have access to context about what has been built, including:
 - Configurator output (setup instructions and parameter changes)"""
 
 
+# ── Multilingual response handling ────────────────────────────────────────────
+
+MULTILINGUAL_RESPONSE_RULES = """MULTILINGUAL RESPONSE RULES:
+- Understand the user's request in the language they use.
+- Match the latest user message language and script exactly unless the user explicitly asks for another language.
+- For Indian languages, use the native script by default.
+- Do not mix languages unnecessarily. If the user writes in one language, answer only in that language except for technical terms.
+- Preserve node names, app names, product names, usernames, IDs, URLs, code terms, API names, and parameter names exactly as written.
+- If tool results, workflow inventory, or setup details contain English node names or technical terms, keep those terms unchanged and explain around them in the user's language.
+- If the user mixed languages, you may mirror that mix, but do not add extra languages on your own."""
+
+
 # ── Workflow completion response format ───────────────────────────────────────
 
 WORKFLOW_COMPLETION = """FOR WORKFLOW COMPLETION RESPONSES:
@@ -126,6 +138,7 @@ def get_responder_prompt() -> str:
     """
     sections = [
         RESPONDER_ROLE,
+        MULTILINGUAL_RESPONSE_RULES,
         WORKFLOW_COMPLETION,
         CONVERSATIONAL_RESPONSES,
         MODIFICATION_RESPONSES,

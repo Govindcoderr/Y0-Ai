@@ -113,9 +113,8 @@ def get_llm_no_tools(temperature: float = None) -> BaseChatModel:
             return Q0CustomLLM(
                 api_url=q0_url,
                 temperature=temp,
-                max_tokens=int(
-                    os.getenv("Q0_MAX_TOKENS", "1024")
-                ),
+                max_tokens=Config.Q0_MAX_TOKENS,
+                top_p=Config.Q0_TOP_P,
             )
 
         except Exception as e:

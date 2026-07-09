@@ -31,7 +31,7 @@ from src.tools.connect_nodes import create_connect_nodes_tool
 from src.tools.update_parameters import create_update_parameters_tool
 from src.tools.validate_workflow import create_validate_workflow_tool
 from src.tools.resolve_node_type import create_resolve_node_type_tool
-from src.types.coordination import CoordinationLogEntry, create_builder_metadata, create_modifier_metadata
+from src.types.coordination import CoordinationLogEntry, create_builder_metadata, create_modifier_metadata ,create_configurator_metadata
 from src.types.workflow import SimpleWorkflow
 from datetime import datetime
 import json
@@ -77,10 +77,10 @@ class WorkflowBuilderOrchestrator:
         Configurator tools: update parameters, validate
         """
         # connect_nodes returns a tuple of (by_name_tool, by_id_tool)
-        connect_by_name, connect_by_id = create_connect_nodes_tool(workflow)
+        connect_by_name, connect_by_id = create_connect_nodes_tool(workflow,self.search_engine)
 
         # validate_workflow is shared - builder uses it to verify, configurator uses it too
-        validate_tool = create_validate_workflow_tool(workflow)
+        validate_tool = create_validate_workflow_tool(workflow, self.search_engine)
 
         builder_tools = [
             create_search_nodes_tool(self.search_engine),        # search to find exact node names
@@ -525,7 +525,7 @@ class WorkflowBuilderOrchestrator:
             }
     
         _,_, configurator_tools = self._create_request_tools(workflow)
-        configurator = ConfiguratorAgent(self.llm, configurator_tools)
+        configurator = ConfiguratorAgent(self.llm, configurator_tools, search_engine=self.search_engine)
         try:
             result = await configurator.configure_workflow(state)
         except Exception as e:
@@ -550,8 +550,7 @@ class WorkflowBuilderOrchestrator:
         # The configurator summary IS the setup instructions text
         configurator_output = result.get("summary", "")
     
-        from src.types.coordination import CoordinationLogEntry, create_configurator_metadata
-        from datetime import datetime
+
     
         log_entry = CoordinationLogEntry(
             phase="configurator",
@@ -663,13 +662,7 @@ class WorkflowBuilderOrchestrator:
         if state is None:
             initial_workflow = 0
             if current_workflow:
-                intent = await self.greeter.classify_intent(
-                    user_message,
-                    token_tracker=token_tracker,
-                    phase="current_workflow_intent",
-                )
-                if intent not  in {"GREETINGS", "GUIDE_REQUEST", "OUT_OF_SCOPE"}:
-                    initial_workflow = SimpleWorkflow.from_output_dict(current_workflow)
+                initial_workflow = SimpleWorkflow.from_output_dict(current_workflow)
             state = create_initial_state(existing_workflow=initial_workflow)
 
         # Append user message to history

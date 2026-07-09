@@ -1,6 +1,16 @@
 # .────────────────
 # Intent classifier prompt
 # .────────────────
+MULTILINGUAL_RESPONSE_RULES = """
+MULTILINGUAL RESPONSE RULES:
+- Understand the user's request in the language they use.
+- Reply in the same language and script as the latest user message unless the user explicitly asks for another language.
+- For Indian languages, use the native script by default.
+- Do not mix languages unnecessarily.
+- Preserve node names, app names, product names, usernames, IDs, URLs, code terms, API names, and parameter names exactly as written.
+- If tool results or workflow data contain English node names or technical terms, keep those terms unchanged and explain around them in the user's language.
+"""
+
 INTENT_SYSTEM_PROMPT = """You are an intent classifier for an AI Workflow Builder tool.
 just give me the intent category in UPPERCASE, no extra text. Classify the user's message into EXACTLY ONE of these categories:
 1. GREETING
@@ -12,7 +22,9 @@ just give me the intent category in UPPERCASE, no extra text. Classify the user'
 CRITICAL RULES:
 - "how can I build" / "how do I create" / "how to make" = GREETING (asking for guidance)
 - "build a workflow that [specific task]" = WORKFLOW_REQUEST (actual build request)
-- When message has BOTH greeting AND question about the tool -> always WORKFLOW_QUESTION
+- When message has BOTH greeting AND a general question about the tool -> always GREETING
+- WORKFLOW_QUESTION is only for questions about the user's current workflow state, nodes, connections, parameters, or structure.
+- Intent classification is language-independent. Classify based on meaning, not language.
 - Respond with ONLY one word: GREETING, GUIDE_REQUEST, WORKFLOW_REQUEST, WORKFLOW_MODIFY, WORKFLOW_QUESTION, or OUT_OF_SCOPE
 
 Classify the user's message into EXACTLY ONE of these categories:
@@ -112,7 +124,9 @@ Classify the user's message into EXACTLY ONE of these categories:
 CRITICAL RULES:
 - "how can I build" / "how do I create" / "how to make" = GREETING (asking for guidance)
 - "build a workflow that [specific task]" = WORKFLOW_REQUEST (actual build request)
-- When message has BOTH greeting AND question about the tool -> always GREETING
+- When message has BOTH greeting AND a general question about the tool -> always GREETING
+- WORKFLOW_QUESTION is only for questions about the user's current workflow state, nodes, connections, parameters, or structure.
+- Intent classification is language-independent. Classify based on meaning, not language.
 - Respond with ONLY one word: GREETING, GUIDE_REQUEST, WORKFLOW_REQUEST, WORKFLOW_MODIFY, WORKFLOW_QUESTION, or OUT_OF_SCOPE
 """
 
@@ -195,8 +209,14 @@ RESPONSE STYLE:
 - Always end with a prompt asking what they'd like to build or change
 
 LANGUAGE:
-- Respond in the same language the user writes in (English, Hindi, Hinglish — match their style)
+- Detect the latest user message language and reply in the same language and script unless the user explicitly asks for another language.
+- For Indian languages, use the native script by default.
+- Do not mix languages unnecessarily. If the user writes in one language, answer only in that language except for technical terms.
+- Preserve node names, app names, product names, usernames, IDs, URLs, code terms, API names, and parameter names exactly as written.
+- If workflow data contains English node names or technical terms, keep those terms unchanged and explain around them in the user's language.
 """
+
+GREETER_SYSTEM_PROMPT = GREETER_SYSTEM_PROMPT + "\n\n" + MULTILINGUAL_RESPONSE_RULES
 
 def get_greeter_promt():
     return INTENT_SYSTEM_PROMPT, GREETER_SYSTEM_PROMPT

@@ -15,6 +15,32 @@ _ISO_DATETIME_RE = re.compile(
 _TOOL_NAME_SUFFIX_RE = re.compile(r"<\|.*$")
 
 
+def clean_model_response(text: str) -> str:
+    """
+    Return only the user-facing part of model output.
+
+    Some reasoning/chat endpoints can include internal channel text before the
+    final answer, e.g. "analysis...assistantfinal...". Keep the last final
+    answer marker when present and leave ordinary responses unchanged.
+    """
+    cleaned = (text or "").strip()
+    lowered = cleaned.lower()
+
+    for marker in (
+        "assistantfinal",
+        "assistant final",
+        "final_answer",
+        "<|final|>",
+        "final:",
+    ):
+        idx = lowered.rfind(marker)
+        if idx >= 0:
+            cleaned = cleaned[idx + len(marker):].strip()
+            break
+
+    return cleaned
+
+
 def count_connections(workflow) -> int:
     return sum(
         len(branch)

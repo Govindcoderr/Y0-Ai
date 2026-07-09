@@ -39,12 +39,25 @@ class TokenTracker:
             meta = response_meta.get("token_usage") or response_meta.get("usage") or {}
 
         prompt_tokens = int(
-            meta.get("input_tokens", meta.get("prompt_tokens", 0)) or 0
+            meta.get("input_tokens")
+            or meta.get("prompt_tokens")
+            or meta.get("num_input_tokens")
+            or meta.get("num_prompt_tokens")
+            or 0
         )
         completion_tokens = int(
-            meta.get("output_tokens", meta.get("completion_tokens", 0)) or 0
+            meta.get("output_tokens")
+            or meta.get("completion_tokens")
+            or meta.get("num_output_tokens")
+            or meta.get("num_completion_tokens")
+            or 0
         )
-        total_tokens = int(meta.get("total_tokens", 0) or 0)
+        total_tokens = int(
+            meta.get("total_tokens")
+            or meta.get("num_tokens")
+            or 0
+        )
+        
         if total_tokens == 0:
             total_tokens = prompt_tokens + completion_tokens
 

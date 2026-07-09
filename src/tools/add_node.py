@@ -265,8 +265,44 @@ def create_add_node_tool(workflow: SimpleWorkflow, search_engine: NodeSearchEngi
         # ── 2. Infer role from registry ────────────────────────────────────────
         # Hybrid nodes (can trigger OR act) should act as actions when downstream.
         inferred_role = _infer_output_type(resolved_type)
+        
+        if workflow.nodes and inferred_role == "trigger" and not _node_has_actions(resolved_type):
+            return (
+                f"❌ '{name}' ({resolved_type}) is a TRIGGER-only node, but the workflow "
+                f"already has {len(workflow.nodes)} node(s). A trigger must be the FIRST "
+                f"node in the workflow. If you need this trigger, it must be added before "
+                f"any other nodes, or removed and re-added at the start."
+            )
+
+
         if workflow.nodes and inferred_role == "trigger" and _node_has_actions(resolved_type):
             inferred_role = "action"
+
+        from ..types.workflow import get_properties_for_role
+        relevant_properties = get_properties_for_role(resolved_type, inferred_role)
+
+        schema_defaults: Dict[str, Any] = {}
+        for field in relevant_properties:
+            if not isinstance(field, dict) or not field.get("name"):
+                continue
+            if (field.get("displayOptions") or {}).get("show"):
+                continue  # gated field — defer to Configurator
+            if str(field.get("type", "")).lower() in ("authentication", "credentials"):
+                continue  # never auto-fill credentials
+
+            default = field.get("default")
+            if default in (None, ""):
+                continue
+
+            ftype = str(field.get("type", "")).lower()
+            if ftype == "boolean" and isinstance(default, str):
+                default = default.lower() in ("true", "1", "yes")
+
+            # First occurrence wins if the same name repeats across branches
+            schema_defaults.setdefault(field["name"], default)
+
+        # User-supplied parameters always win over schema defaults
+        merged_parameters = {**schema_defaults, **(parameters or {})}
 
         # ── 3. Calculate canvas position ───────────────────────────────────────
         # Spread nodes horizontally; branch vertically for non-linear flows.
@@ -289,7 +325,7 @@ def create_add_node_tool(workflow: SimpleWorkflow, search_engine: NodeSearchEngi
             type=resolved_type,
             type_version=1,
             position=(x_pos, y_pos),
-            parameters=sanitize_generated_parameters(resolved_type, parameters or {}),
+            parameters=sanitize_generated_parameters(resolved_type, merged_parameters),
             role=inferred_role,
         )
         workflow.add_node(new_node)

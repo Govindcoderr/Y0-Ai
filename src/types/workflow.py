@@ -1,5 +1,3 @@
-
-
 # backend/types/workflow.py
 from collections import deque
 from typing import List, Dict, Any, Optional, Tuple
@@ -7,112 +5,136 @@ from dataclasses import dataclass, field
 from ..utils.config import Config
 from ..utils.workflow_analysis import is_schema_example_default
 
-# ── Global node registry
-_NODE_REGISTRY: Dict[str, Dict[str, Any]] = {}
-_ICON_BASE_URL = Config._ICON_BASE_URL
+# ── Ab poora registry memory mein nahi — ES search engine ka reference rakhte hain ──
+_SEARCH_ENGINE = None
 
 
-def register_node_types(node_types: List[Dict[str, Any]]) -> None:
-    global _NODE_REGISTRY
-    _NODE_REGISTRY = {n.get("name", ""): n for n in node_types if n.get("name")}
-    print(f"--> Node registry: {len(_NODE_REGISTRY)} nodes registered")
+def register_node_types(search_engine) -> None:
+    """
+    search_engine (NodeSearchEngine instance) ko global store karo.
+    Har node ka data ab yahi engine ES se fetch karega — koi local copy nahi.
+    """
+    global _SEARCH_ENGINE
+    _SEARCH_ENGINE = search_engine
 
 
-def _build_icon_url(node_data: Dict[str, Any]) -> str:
-    node_id   = node_data.get("id", "")
-    icon_file = node_data.get("icon") or ""
-    if node_id and icon_file:
-        return f"{_ICON_BASE_URL}/{node_id}/{icon_file}"
-    return ""
+
+def _get_node_data(node_type: str) -> Dict[str, Any]:
+    """Single node ka raw data ES se fetch karo — pehle ye _NODE_REGISTRY.get() karta tha."""
+    if _SEARCH_ENGINE is None:
+        return {}
+    return _SEARCH_ENGINE.get_node_raw(node_type)
 
 
 def _node_has_actions(node_type: str) -> bool:
-    node_data = _NODE_REGISTRY.get(node_type) or {}
-    return bool(node_data.get("actions"))
+    """Check karo ki node ke nodeType list mein 'action' hai, ya raw 'actions' array populated hai."""
+    node_data = _get_node_data(node_type) or {}
+    type_list = node_data.get("nodeType", [])
+    if isinstance(type_list, str):
+        type_list = [type_list]
+    type_list = [str(t).lower() for t in type_list]
+    return "action" in type_list or bool(node_data.get("actions"))
 
 
 def _node_has_triggers(node_type: str) -> bool:
-    node_data = _NODE_REGISTRY.get(node_type) or {}
-    return bool(node_data.get("triggers"))
+    """Check karo ki node ke nodeType list mein 'trigger' hai, ya raw 'triggers' array populated hai."""
+    node_data = _get_node_data(node_type) or {}
+    type_list = node_data.get("nodeType", [])
+    if isinstance(type_list, str):
+        type_list = [type_list]
+    type_list = [str(t).lower() for t in type_list]
+    return "trigger" in type_list or bool(node_data.get("triggers"))
 
 
 def _node_has_conditionals(node_type: str) -> bool:
-    node_data = _NODE_REGISTRY.get(node_type) or {}
-    return bool(node_data.get("conditional") or node_data.get("conditionals"))
+    """Check karo ki node ke nodeType list mein 'conditional' hai, ya raw 'conditional' array populated hai."""
+    node_data = _get_node_data(node_type) or {}
+    type_list = node_data.get("nodeType", [])
+    if isinstance(type_list, str):
+        type_list = [type_list]
+    type_list = [str(t).lower() for t in type_list]
+    return "conditional" in type_list or bool(node_data.get("conditional"))
 
 
 def _node_has_transformations(node_type: str) -> bool:
-    node_data = _NODE_REGISTRY.get(node_type) or {}
-    return bool(node_data.get("transformation") or node_data.get("transformations"))
+    """Check karo ki node ke nodeType list mein 'transformation' hai, ya raw 'transformation' array populated hai."""
+    node_data = _get_node_data(node_type) or {}
+    type_list = node_data.get("nodeType", [])
+    if isinstance(type_list, str):
+        type_list = [type_list]
+    type_list = [str(t).lower() for t in type_list]
+    return "transformation" in type_list or bool(node_data.get("transformation"))
+
 
 
 def _infer_output_type(node_type: str) -> str:
-    node_data = _NODE_REGISTRY.get(node_type)
-    if node_data:
-        has_actions = _node_has_actions(node_type)
-        has_triggers = _node_has_triggers(node_type)
-        if _node_has_conditionals(node_type):
-            return "conditional"
-        if _node_has_transformations(node_type):
-            return "transformation"
-        if has_actions and not has_triggers:
-            return "action"
-        if has_triggers and not has_actions:
-            return "trigger"
-        if has_actions and has_triggers:
-            return "action"
+    """
+    Decide the EXECUTION role for a node when it's NOT the start node.
+    A node can have multiple capabilities (e.g. ["action", "trigger"]) from ES,
+    but resolves to exactly ONE role here based on priority.
 
-        nt = node_data.get("nodeType", "").lower()
-        if nt in ("trigger", "action", "conditional", "transformation"):
-            return nt
-        if node_data.get("triggers"):
-            return "trigger"
-        if node_data.get("conditionals"):
-            return "conditional"
-        if node_data.get("transformations"):
-            return "transformation" 
+    Priority: conditional > transformation > action > trigger
+    """
+    node_data = _get_node_data(node_type)
+    if not node_data:
+        return "action"
+
+    type_list = node_data.get("nodeType", ["action"])
+    if isinstance(type_list, str):
+        type_list = [type_list]
+    type_list = [str(t).lower() for t in type_list]
+
+    if "conditional" in type_list:
+        return "conditional"
+    if "transformation" in type_list:
+        return "transformation"
+    if "action" in type_list:
+        return "action"
+    if "trigger" in type_list:
+        return "trigger"
+
     return "action"
 
-
-# def resolve_node_role(node: "WorkflowNode", is_start_node: bool) -> str:
-#     if node.role in ("trigger", "action", "conditional"):
-#         return node.role
-#     registry_type = _infer_output_type(node.type)
-#     if not is_start_node:
-#         return "conditional" if registry_type == "conditional" else "action"
-#     return registry_type
 
 def resolve_node_role(node: "WorkflowNode", is_start_node: bool) -> str:
     registry_type = _infer_output_type(node.type)
 
-    # Non-start nodes can NEVER be a trigger, regardless of what the
-    # registry says or what role the LLM assigned.
-    # MICROSOFT TEAMS, GMAIL, etc. can be both trigger and action —
-    # position in the workflow always wins.
+    # Non-start nodes can NEVER be a trigger regardless of registry.
+    # Position in the workflow always wins.
     if not is_start_node:
         if registry_type == "conditional" or node.role == "conditional":
             return "conditional"
         if registry_type == "transformation" or node.role == "transformation":
             return "transformation"
         return "action"
-        
-    # Start node: trust registry first, then LLM-assigned role as fallback.
+
+    # ── Start node ────────────────────────────────────────────────
+    # If the node has ANY trigger capability, treat it as a trigger
+    # when placed first. This covers hybrid nodes like GMAIL, SLACK,
+    # MICROSOFT TEAMS etc. that have both actions[] and triggers[].
+    if _node_has_triggers(node.type):
+        return "trigger"
+
+    # Pure action/conditional/transformation start nodes keep their type.
     if registry_type in ("trigger", "action", "conditional", "transformation"):
         return registry_type
+
+    # LLM-assigned role as last resort.
     if node.role in ("trigger", "action", "conditional", "transformation"):
         return node.role
+
     return "action"
 
 
 def _infer_operation(node_type: str, out_type: str) -> str:
-    node_data = _NODE_REGISTRY.get(node_type)
+    node_data = _get_node_data(node_type)
     if node_data:
         all_fields = (
             node_data.get("actions", []) +
             node_data.get("triggers", []) +
             node_data.get("conditional", []) +
             node_data.get("transformation", []) +
-            node_data.get("properties", []) 
+            node_data.get("properties", [])
         )
         for f in all_fields:
             if isinstance(f, dict) and f.get("name") == "operation":
@@ -123,54 +145,35 @@ def _infer_operation(node_type: str, out_type: str) -> str:
 
 
 def _extract_defaults(node_type: str) -> Dict[str, Any]:
-    """
-    Extract default parameter values from the node definition.
-
-    SWITCH and IF get a proper parameter skeleton so the frontend
-    knows the mode/conditions structure even before the LLM fills it in.
-    All other nodes use generic field-scanning.
-    """
-    node_data       = _NODE_REGISTRY.get(node_type)
+    node_data       = _get_node_data(node_type)
     normalized_type = (node_type or "").upper()
 
-    # ── SWITCH: return a proper skeleton ─────────────────────────
     if normalized_type == "SWITCH":
         return {
-            "mode": {
-                "mode": "fixed",
-                "value": "rules"
-            },
+            "mode": {"mode": "fixed", "value": "rules"},
             "conditions": {
                 "mode": "fixed",
-                "value": [
-                    {
-                        "value1": None,
-                        "operator": None,
-                        "value2": None
-                    }
-                ]
+                "value": [{"value1": None, "operator": None, "value2": None}]
             },
             "rename_output": False,
             "convert_types": False
         }
 
-    # ── IF: return a proper skeleton ──────────────────────────────
     if normalized_type == "IF":
         return {
             "conditions": {
                 "mode": "rules",
-                "value":[ 
+                "value": [
                     {
-                    "value1":  None,  # LLM fills this with actual condition value
-                    "operator": "exits",  # default operator, can be overridden by LLM
-                    "Value2":  None,  # LLM fills this with actual condition value
-                    "operation": "and"  # default combinator, can be overridden by LLM
+                        "value1": None,
+                        "operator": "exits",
+                        "Value2": None,
+                        "operation": "and"
                     }
                 ],
             },
         }
 
-    # ── All other nodes: scan fields for defaults ─────────────────
     if not node_data:
         return {}
 
@@ -190,6 +193,15 @@ def _extract_defaults(node_type: str) -> Dict[str, Any]:
         if not name:
             continue
         if f.get("type") in ("authentication", "baseSelector"):
+            continue
+        # Skip any field gated behind a sibling condition — only the
+        # Configurator (which resolves branches in dependency order) is
+        # allowed to populate these.
+        if (f.get("displayOptions") or {}).get("show"):
+            continue
+        # Skip nested repeating groups here too — Configurator's
+        # resolve_schema() handles these recursively and correctly.
+        if f.get("type") == "array" and isinstance(f.get("fields"), list) and f["fields"]:
             continue
         default_val = f.get("default")
         if default_val is None or default_val == "":
@@ -340,6 +352,39 @@ def _build_node_geometry(
     return dimensions, handle_bounds
 
 
+
+ROLE_TO_ARRAY_KEY = {
+    "trigger": "triggers",
+    "action": "actions",
+    "conditional": "conditional",
+    "transformation": "transformation",
+}
+
+def get_properties_for_role(node_type: str, role: str) -> List[Dict[str, Any]]:
+    """
+    Return ONLY the fields relevant to the node's CURRENT role in the workflow.
+
+    Hybrid nodes (e.g. GMAIL: has both actions + triggers) show different
+    fields depending on whether they're playing trigger or action in this
+    specific workflow position — resolve_node_role() already decides that
+    per-instance, so properties must be selected the same way, not merged.
+    """
+    node_data = _get_node_data(node_type)
+    array_key = ROLE_TO_ARRAY_KEY.get(role, "actions")
+    fields = node_data.get(array_key) or []
+
+    # Fallback: if the resolved role's array is empty but another array has
+    # fields (mis-tagged catalog entry), don't return nothing — try actions
+    # first (most common), then any non-empty array, rather than silently
+    # giving zero properties to the LLM/resolver.
+    if not fields:
+        for fallback_key in ("actions", "triggers", "transformation", "conditional"):
+            fallback_fields = node_data.get(fallback_key) or []
+            if fallback_fields:
+                return fallback_fields
+    return fields
+
+
 # ═══════════════════════════════════════════════════════════════════
 # WorkflowNode
 # ═══════════════════════════════════════════════════════════════════
@@ -374,8 +419,8 @@ class WorkflowNode:
         # Build params first so geometry can read SWITCH condition count
         params   = self._build_output_parameters(_infer_operation(self.type, out_type))
 
-        node_data     = _NODE_REGISTRY.get(self.type, {})
-        icon_url      = _build_icon_url(node_data)
+        node_data     = _get_node_data(self.type)
+        icon_url      = node_data.get("icon")
         description   = node_data.get("description", self.name)
         action_id     = str(node_data.get("id", ""))
         resource_val  = params.get("resource", None)
@@ -606,10 +651,13 @@ class SimpleWorkflow:
             src_node_type = src_node.type if src_node else ""
             ordered: List[str] = []
             for connection_type, conn_arrays in conn_types.items():
-                for branch_index, _ in enumerate(conn_arrays):
-                    hid = self._connection_to_source_handle(src_node_type, connection_type, branch_index)
-                    if hid not in ordered:
-                        ordered.append(hid)
+                effective_branch = 0
+                for conn_array in conn_arrays:
+                    for _ in conn_array:
+                        hid = self._connection_to_source_handle(src_node_type, connection_type, effective_branch)
+                        if hid not in ordered:
+                            ordered.append(hid)
+                        effective_branch += 1
             if ordered:
                 handles_by_node[src_name] = ordered
         return handles_by_node
@@ -651,7 +699,7 @@ class SimpleWorkflow:
         x   = float(pos.get("x", 0)) + float(handle.get("x", 0)) + float(handle.get("width",  0)) / 2
         y   = float(pos.get("y", 0)) + float(handle.get("y", 0)) + float(handle.get("height", 0)) / 2
         return x, y
-
+        
     def _build_edges(
         self,
         node_outputs_by_id: Optional[Dict[str, Dict[str, Any]]] = None,
@@ -660,21 +708,22 @@ class SimpleWorkflow:
         edges, seen = [], set()
 
         for src_name, conn_types in self.connections.items():
-            src_id        = name_to_id.get(src_name)
+            src_id = name_to_id.get(src_name)
             if not src_id:
                 continue
             src_node      = self.get_node_by_name(src_name)
             src_node_type = src_node.type if src_node else ""
 
             for connection_type, conn_arrays in conn_types.items():
-                for branch_index, conn_array in enumerate(conn_arrays):
-                    for conn_index, conn in enumerate(conn_array):
-                        # Use conn_index as discriminator when LLM packed all targets
-                        # into a single array (common for IF/SWITCH branches)
-                        effective_branch = conn_index if len(conn_arrays) == 1 else branch_index
-                        source_handle    = self._connection_to_source_handle(
+                # Single counter — increments once per connection regardless of
+                # whether the LLM packed targets into one array or separate arrays.
+                effective_branch = 0
+                for conn_array in conn_arrays:
+                    for conn in conn_array:
+                        source_handle = self._connection_to_source_handle(
                             src_node_type, connection_type, effective_branch
                         )
+                        effective_branch += 1
 
                         tgt_id = name_to_id.get(conn.node)
                         if not tgt_id:
@@ -683,13 +732,6 @@ class SimpleWorkflow:
                         if key in seen:
                             continue
                         seen.add(key)
-
-                        sx = sy = tx = ty = None
-                        if node_outputs_by_id:
-                            so = node_outputs_by_id.get(src_id)
-                            to = node_outputs_by_id.get(tgt_id)
-                            if so: sx, sy = self._resolve_handle_center(so, "source", source_handle)
-                            if to: tx, ty = self._resolve_handle_center(to, "target", "in")
 
                         edges.append(
                             WorkflowEdge(

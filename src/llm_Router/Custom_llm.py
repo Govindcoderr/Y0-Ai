@@ -142,20 +142,53 @@ class Q0CustomLLM(BaseChatModel):
 
     @staticmethod
     def _usage_from_chunk(chunk: Dict[str, Any]) -> Dict[str, int]:
-        """Normalize common provider token-usage shapes for LangChain."""
-        usage = chunk.get("usage") or chunk.get("token_usage") or {}
+        """Normalize provider token usage from Q0/Triton/OpenAI-style chunks."""
 
-        outputs = chunk.get("outputs", [])
-        if not usage and outputs and isinstance(outputs, list):
-            usage = outputs[0].get("usage") or outputs[0].get("token_usage") or {}
+        candidates = [
+            chunk,
+            chunk.get("usage") or {},
+            chunk.get("token_usage") or {},
+            ]
 
-        input_tokens = int(
-            usage.get("input_tokens", usage.get("prompt_tokens", 0)) or 0
-        )
-        output_tokens = int(
-            usage.get("output_tokens", usage.get("completion_tokens", 0)) or 0
-        )
-        total_tokens = int(usage.get("total_tokens", 0) or 0)
+        outputs = chunk.get("outputs")
+        if isinstance(outputs, list) and outputs:
+            first = outputs[0] or {}
+            candidates.extend([
+            first,
+            first.get("usage") or {},
+            first.get("token_usage") or {},
+        ])
+
+        input_tokens = 0
+        output_tokens = 0
+        total_tokens = 0
+
+        for meta in candidates:
+            if not isinstance(meta, dict):
+                continue
+
+            input_tokens = input_tokens or int(
+                meta.get("input_tokens")
+                or meta.get("prompt_tokens")
+                or meta.get("num_input_tokens")
+                or meta.get("num_prompt_tokens")
+                or 0
+            )
+
+            output_tokens = output_tokens or int(
+                meta.get("output_tokens")
+                or meta.get("completion_tokens")
+                or meta.get("num_output_tokens")
+                or meta.get("num_completion_tokens")
+                or 0
+            )
+
+            total_tokens = total_tokens or int(
+                meta.get("total_tokens")
+                or meta.get("num_tokens")
+                or 0
+            )
+
         if total_tokens == 0:
             total_tokens = input_tokens + output_tokens
 

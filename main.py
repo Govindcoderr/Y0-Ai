@@ -1,172 +1,4 @@
 
-
-# # main.py - FastAPI Backend
-# from fastapi import FastAPI, HTTPException, WebSocket
-# from fastapi.middleware.cors import CORSMiddleware
-# from pydantic import BaseModel
-# from typing import Optional, List, Dict, Any
-# import json
-# import os
-# from dotenv import load_dotenv
-# from contextlib import asynccontextmanager
-
-# load_dotenv()
-
-# from submain import WorkflowBuilderOrchestrator
-
-# # Load node types
-# try:
-#     with open("node_types.json", "r", encoding="utf-8") as f:
-#         NODE_TYPES = json.load(f)
-#     print(f"✅ Loaded {len(NODE_TYPES)} node types")
-# except FileNotFoundError:
-#     print("⚠️  node_types.json not found, using empty list")
-#     NODE_TYPES = []
-
-# orchestrator: Optional[WorkflowBuilderOrchestrator] = None
-
-
-# @asynccontextmanager
-# async def lifespan(app: FastAPI):
-#     global orchestrator
-#     try:
-#         api_key = os.getenv("GROQ_API_KEY")
-#         if not api_key:
-#             raise ValueError("GROQ_API_KEY not set in environment variables")
-
-#         orchestrator = WorkflowBuilderOrchestrator(
-#             api_key=api_key, node_types=NODE_TYPES
-#         )
-#         print("✅ Orchestrator initialized successfully")
-#     except Exception as e:
-#         print(f"❌ Failed to initialize orchestrator: {e}")
-#         raise
-
-#     yield
-
-#     orchestrator = None
-#     print("🔄 Orchestrator shutdown complete")
-
-
-# app = FastAPI(
-#     title="Workflow Builder API",
-#     description="AI-powered n8n workflow builder",
-#     version="1.0.0",
-#     lifespan=lifespan,
-# )
-
-# app.add_middleware(
-#     CORSMiddleware,
-#     allow_origins=["*"],
-#     allow_credentials=True,
-#     allow_methods=["*"],
-#     allow_headers=["*"],
-# )
-
-
-# # ------------------------------------------------------------------
-# # Request / Response models
-# # ------------------------------------------------------------------
-
-# class WorkflowRequest(BaseModel):
-#     message: str
-#     session_id: Optional[str] = None
-
-
-# class WorkflowResponse(BaseModel):
-#     nodes: List[Dict[str, Any]]
-#     connections: Dict[str, Any]
-#     response: str
-#     session_id: str
-
-
-# class HealthResponse(BaseModel):
-#     status: str
-#     message: str
-
-
-# # ------------------------------------------------------------------
-# # Routes
-# # ------------------------------------------------------------------
-
-# @app.get("/health", response_model=HealthResponse)
-# async def health_check():
-#     return {"status": "healthy", "message": "Workflow Builder API is running"}
-
-
-# @app.get("/node-types")
-# async def get_node_types():
-#     return {"node_types": NODE_TYPES[:20], "count": len(NODE_TYPES)}
-
-
-# @app.post("/workflow", response_model=WorkflowResponse)
-# async def build_workflow(request: WorkflowRequest):
-#     if not orchestrator:
-#         raise HTTPException(status_code=503, detail="Orchestrator not initialized")
-
-#     if not request.message.strip():
-#         raise HTTPException(status_code=400, detail="Message cannot be empty")
-
-#     try:
-#         result = await orchestrator.process_message(request.message)
-
-#         # Extract workflow - it's a SimpleWorkflow dataclass
-#         workflow = result.get("workflow_json")
-#         if workflow is None:
-#             nodes = []
-#             connections = {}
-#         else:
-#             nodes = [node.to_dict() for node in workflow.nodes]
-#             # Serialize connections: WorkflowConnection → dict
-#             connections = {}
-#             for node_name, conn_types in workflow.connections.items():
-#                 connections[node_name] = {}
-#                 for conn_type, conn_arrays in conn_types.items():
-#                     connections[node_name][conn_type] = [
-#                         [conn.to_dict() for conn in arr] for arr in conn_arrays
-#                     ]
-
-#         # Get last assistant message
-#         messages = result.get("messages", [])
-#         assistant_message = "Workflow built successfully"
-#         for msg in reversed(messages):
-#             if isinstance(msg, dict) and msg.get("role") == "assistant":
-#                 assistant_message = msg.get("content", assistant_message)
-#                 break
-#             elif hasattr(msg, "content") and getattr(msg, "type", "") == "ai":
-#                 assistant_message = msg.content
-#                 break
-
-#         return {
-#             "nodes": nodes,
-#             "connections": connections,
-#             "response": assistant_message,
-#             "session_id": request.session_id or "default",
-#         }
-
-#     except Exception as e:
-#         import traceback
-#         traceback.print_exc()
-#         raise HTTPException(
-#             status_code=500, detail=f"Error building workflow: {str(e)}"
-#         )
-
-
-# @app.get("/workflow/{workflow_id}")
-# async def get_workflow(workflow_id: str):
-#     return {"workflow_id": workflow_id, "message": "Workflow retrieval not yet implemented"}
-
-
-# if __name__ == "__main__":
-#     import uvicorn
-#     print("🚀 Starting Workflow Builder API on http://localhost:8000")
-#     uvicorn.run(app, host="0.0.0.0", port=8000, reload=False)
-
-
-
-
-
-
 # main.py - FastAPI Backend 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -181,11 +13,12 @@ import httpx
 from src.error_handle.error_classifier import classify_llm_error, error_user_message
 from src.error_handle.error_classifier import make_error_payload
 from src.error_handle.exceptions import YZeroError
-from src.utils.node_loader import fetch_nodes_from_api
+from src.utils.es_utils.node_loader import fetch_nodes_from_api
 # from src.utils.node_normalizer import load_and_normalize_nodes
-from src.utils.es_indexer import reindex_all
-from src.utils.es_loader import load_nodes_from_es
+from src.utils.es_utils.es_indexer import reindex_all
+from src.utils.es_utils.es_loader import load_nodes_from_es
 from src.utils.config import Config
+from src.utils.workflow_analysis import clean_model_response
 from fastapi.responses import StreamingResponse
 from src.tracker.stream_tracker import get_or_create_queue, drop_queue, StepStatus ,emit
 import asyncio
@@ -274,6 +107,11 @@ async def lifespan(app: FastAPI):
         await reindex_all(orchestrator.search_engine, NODE_TYPES)
     except Exception as e:
         print(f"⚠️ ES reindex skipped: {e}")
+
+    try:
+        warmup_ask_services()
+    except Exception as e:
+        print(f"⚠️ Ask warmup skipped: {e}")
 
     yield
 
@@ -407,7 +245,7 @@ def extract_assistant_message(result: dict, fallback: str = "Done") -> str:
             if role in ("assistant", "ai"):
                 content = msg.get("content", "").strip()
                 if content:
-                    return content
+                    return clean_model_response(content)
 
         # ── LangChain message object format ───────────────────────
         else:
@@ -415,7 +253,7 @@ def extract_assistant_message(result: dict, fallback: str = "Done") -> str:
             if msg_type in ("ai", "assistant"):
                 content = getattr(msg, "content", "").strip()
                 if content:
-                    return content
+                    return clean_model_response(content)
 
     return fallback
 
@@ -424,7 +262,7 @@ def extract_assistant_message(result: dict, fallback: str = "Done") -> str:
 # Routes
 # ------------------------------------------------------------------
 
-@app.get("/health", response_model=HealthResponse)
+@app.get("/health", response_model=HealthResponse , tags=["Y0 build"])
 async def health_check():
     return {"status": "healthy", "message": "Workflow Builder API is running"}
 
@@ -434,7 +272,7 @@ async def health_check():
 #     return {"node_types": NODE_TYPES[:20], "count": len(NODE_TYPES)}
 
 
-@app.post("/workflow")
+@app.post("/workflow", tags=["Y0 build"])
 async def workflow_stream(request: WorkflowRequest):
     
 
@@ -547,7 +385,7 @@ async def workflow_stream(request: WorkflowRequest):
                         "session_id": session_id,
                         "step":       "Thinking...",
                         "status":     StepStatus.RUNNING,
-                        "message":    "Building workflow",
+                        "message":    "Thinking...",
                         "ts":         time.time(),
                         "meta":       {},
                     }
@@ -588,14 +426,26 @@ async def workflow_stream(request: WorkflowRequest):
                     result,
                     fallback="Hello! How can I help you?"
                 )
+                workflow = result.get("workflow_json")
+                if hasattr(workflow, "to_output_dict"):
+                    output = workflow.to_output_dict()
+                else:
+                    output = {
+                        "id": 1,
+                        "name": getattr(workflow, "name", "Chat"),
+                        "nodes": [],
+                        "edges": [],
+                        "viewport": {"x": 0, "y": 0, "zoom": 1},
+                        "publish": 0,
+                    }
 
                 final_payload = {
-                    "id": 1,
-                    "name": "Chat",
-                    "nodes": [],
-                    "edges": [],
-                    "viewport": {"x": 0, "y": 0, "zoom": 1},
-                    "publish": 0,
+                    "id": output.get("id", 1),
+                    "name": output.get("name", "Chat"),
+                    "nodes": output.get("nodes", []),
+                    "edges": output.get("edges", []),
+                    "viewport": output.get("viewport", {"x": 0, "y": 0, "zoom": 1}),
+                    "publish": output.get("publish", 0),
                     "response": reply,
                     "session_id": session_id,
                     "token_usage": usage,
@@ -677,12 +527,8 @@ async def workflow_stream(request: WorkflowRequest):
         },
     )
 
-@app.get("/workflow/{workflow_id}")
-async def get_workflow(workflow_id: str):
-    return {"workflow_id": workflow_id, "message": "Workflow retrieval not yet implemented"}
 
-
-@app.post("/workflow/cancel")
+@app.post("/workflow/cancel", tags=["Y0 build"])
 async def cancel_workflow(WorkflowState: WorkflowState):
     session_id = WorkflowState.session_id
     active_run = ACTIVE_RUNS.get(session_id)
@@ -698,6 +544,9 @@ async def cancel_workflow(WorkflowState: WorkflowState):
         }
     return {"status": "not_found", "session_id": session_id }
 
+@app.get("/workflow/{workflow_id}", tags=["Y0 build"])
+async def get_workflow(workflow_id: str):
+    return {"workflow_id": workflow_id, "message": "Workflow retrieval not yet implemented"}
 
 
 # OPTIONAL: add this admin endpoint for manual re-sync
@@ -722,23 +571,14 @@ async def cancel_workflow(WorkflowState: WorkflowState):
 #         "es_available": getattr(orchestrator.search_engine, "_es_available", False),
 #     }
  
- 
-@app.get("/admin/es-status")
+@app.get("/admin/es-status", tags=["Y0-Elastic"])
 async def es_status():
     """Check Elasticsearch connection and index stats."""
     if not orchestrator:
         raise HTTPException(status_code=503, detail="Orchestrator not ready")
- 
+
     se = orchestrator.search_engine
-    es_available = getattr(se, "_es_available", False)
- 
-    if not es_available:
-        return {
-            "es_available": False,
-            "backend": "in-memory fallback",
-            "total_nodes": len(se.node_types),
-        }
- 
+
     try:
         from src.engines.node_search_engine import ES_INDEX
         stats = se._es.count(index=ES_INDEX)
@@ -746,105 +586,330 @@ async def es_status():
             "es_available": True,
             "backend": "elasticsearch",
             "es_doc_count": stats["count"],
-            "total_nodes_in_memory": len(se.node_types),
+            "total_node_names_indexed": len(se._name_index),
         }
     except Exception as e:
-        return {"es_available": True, "error": str(e)}
+        return {"es_available": False, "error": str(e)}
 
 
-
-
-
-
-
-
-
-#ask -feature  endpoints
-
-from Y0_Ask.src.crawler_scraper import crawl_and_scrape
-from Y0_Ask.src.crawler_scraper import crawl_and_scrape
-from Y0_Ask.src.rag_pipeline import detect_intent, generate_answer, store_text
-from Y0_Ask.src.vector_store import clear_vector_store
-
-class CrawlRequest(BaseModel):
-    url: str
-    max_pages: int = 10  
-
-class ChatRequest(BaseModel): 
-    question: str
-
-from Y0_Ask.src.crawler_scraper import crawl_and_scrape
-
-
-
-   
-@app.post("/crawl")
-async def crawl(data: CrawlRequest):
+@app.post("/admin/sync-nodes",tags=["Y0-Elastic"])
+async def sync_nodes_to_es():
     """
-    Crawl a user-provided URL, scrape content, store in ChromaDB.
+    Standalone node sync endpoint.
+
+    Mirrors exactly what NodeSearchEngine.__init__ does at orchestrator
+    startup: fetch → normalize → dedupe → push to Elasticsearch.
+
+    Independent of orchestrator startup — callable anytime, no restart needed.
+    Also attempts to (re)connect to ES if it wasn't available at boot time.
     """
-    url = data.url
-    max_pages = data.max_pages
+    if not orchestrator:
+        raise HTTPException(status_code=503, detail="Orchestrator not ready")
 
-    if not url:
-        return {"status": "error", "message": "Please provide a valid URL."}
+    sync_started = time.time()
+    search_engine = orchestrator.search_engine
 
+    # ── STEP 1: Fetch fresh nodes from the backend API ─────────────────────
+    nodes_api_url = Config.NODES_API_URL
+    if not nodes_api_url:
+        raise HTTPException(
+            status_code=400,
+            detail="NODES_API_URL is not configured — cannot sync nodes",
+        )
+
+    raw_nodes = await fetch_nodes_from_api(nodes_api_url)
+
+    if not raw_nodes:
+        raise HTTPException(
+            status_code=502,
+            detail="Fetched 0 nodes from NODES_API_URL — aborting sync to avoid wiping the index",
+        )
+
+    # ── STEP 2: Normalize + dedupe — SAME logic NodeSearchEngine.__init__ uses ─
+    from utils.es_utils.node_normalizer import normalize_nodes
+    from src.types.workflow import register_node_types
+
+    normalized = normalize_nodes(raw_nodes)
+
+    def _latest_version(node: dict) -> int:
+        v = node.get("version", 1)
+        if isinstance(v, list):
+            valid = [int(x) for x in v if x is not None]
+            return max(valid) if valid else 1
+        try:
+            return int(v or 1)
+        except (TypeError, ValueError):
+            return 1
+
+    deduped_map = {}
+    for node in normalized:
+        name = node.get("name", "")
+        if not name:
+            continue
+        cached = deduped_map.get(name)
+        if not cached or _latest_version(node) > _latest_version(cached):
+            deduped_map[name] = node
+    deduped_nodes = list(deduped_map.values())
+
+    # ── STEP 3: Reconnect to ES if it wasn't available at boot/last attempt ──
+    if not getattr(search_engine, "_es_available", False):
+        try:
+            from elasticsearch import Elasticsearch
+
+            es_url, es_user, es_pass = Config.es_url, Config.es_user, Config.es_pass
+            es_client = (
+                Elasticsearch(es_url, basic_auth=(es_user, es_pass), verify_certs=False,
+                               request_timeout=60, retry_on_timeout=True, max_retries=2)
+                if es_user and es_pass else
+                Elasticsearch(es_url, request_timeout=60, retry_on_timeout=True, max_retries=2)
+            )
+
+            if es_client.ping():
+                search_engine._es = es_client
+                search_engine._es_available = True
+                search_engine._ensure_index()
+                print(f"🔌 Reconnected to Elasticsearch at {es_url}")
+            else:
+                print("⚠️  ES still unreachable — sync will update in-memory state only")
+        except Exception as e:
+            print(f"⚠️  ES reconnect attempt failed: {e}")
+
+    # ── STEP 4: Push normalized+deduped nodes into ES (upsert by name) ──────
+    es_indexed = False
+    if getattr(search_engine, "_es_available", False):
+        try:
+            await reindex_all(search_engine, deduped_nodes)
+            es_indexed = True
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"ES reindex failed: {e}")
+
+    # ── STEP 5: Refresh in-memory search engine + orchestrator state ────────
+    search_engine.node_types = deduped_nodes
+    search_engine._by_name = {n.get("name", ""): n for n in deduped_nodes}
+    register_node_types(deduped_nodes)
+    orchestrator.node_types = deduped_nodes
+
+    elapsed = round(time.time() - sync_started, 2)
+
+    return {
+        "status": "ok",
+        "nodes_fetched": len(raw_nodes),
+        "nodes_indexed": len(deduped_nodes),
+        "es_available": getattr(search_engine, "_es_available", False),
+        "pushed_to_es": es_indexed,
+        "elapsed_seconds": elapsed,
+    }
+
+
+
+
+##----------------------------Ask-feature  endpoints----------------------------------------------------
+
+from datetime import datetime
+
+from fastapi import UploadFile, File
+
+from Y0_Ask.src.extractor import extract_text
+from Y0_Ask.src.upload_service import ingest_document
+from Y0_Ask.src.retrieval_service import ask_question, stream_ask_events
+from Y0_Ask.src.qdrant_store import delete_file_points, get_vector_store, list_indexed_files
+from Y0_Ask.src.schemas import AskRequest, DeleteDocumentRequest
+from Y0_Ask.src.llama_config import initialize_llamaindex, CONFIG_VERSION
+
+
+def log(message: str) -> None:
+    print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] {message}", flush=True)
+
+
+def warmup_ask_services() -> None:
+    """
+    Warm expensive singletons before the first user request.
+    Startup remains resilient: temporary external-service failures are logged,
+    but they do not prevent the API from starting.
+    """
     try:
-        # Await the async crawler properly
-        scraped_texts = await crawl_and_scrape(url, max_pages=max_pages)
-
-        if not scraped_texts:
-            return {"status": "error", "message": "No content found on the URL."}
-
-        # Store results in ChromaDB
-        store_text(scraped_texts)
-
-        return {"status": "success", "message": f"Scraped and stored {len(scraped_texts)} pages."}
-
-    except Exception as e:
-        return {"status": "error", "message": f"⚠️ Error: {str(e)}"}
+        log("🔄  Warmup started")
+        initialize_llamaindex()
+        get_vector_store()
+        log("✅ Warmup complete | answer_llm_provider=get_llm_no_tools")
+    except Exception as exc:
+        log(f"Warmup skipped | {exc}")
 
 
-@app.post("/chat")
-async def chat(data: ChatRequest):
+# ─────────────────────────────────────────────
+# Health
+# ─────────────────────────────────────────────
+
+@app.get("/ask/health", tags=["Y0 Ask"])
+def ask_health():
     """
-    Ask a question; use RAG to generate answer from stored webpage content.
-    Handles small talk and fallback to RAG-based answers.
+    Basic liveness check.
+    Also reports which llama_config.py is loaded (config_version) and which
+    Ask answers use the real project's get_llm_no_tools() provider.
     """
-    query = data.question.strip().lower()
+    log("Health endpoint called")
+    return {
+        "status": "healthy",
+        "config_version": CONFIG_VERSION,
+        "answer_llm_provider": "get_llm_no_tools",
+    }
 
-    if not query:
-        return {"status": "error", "answer": "Please enter a valid question."}
 
+# ─────────────────────────────────────────────
+# Upload
+# ─────────────────────────────────────────────
 
+@app.post("/upload", tags=["Y0 Ask"])
+async def upload_document(file: UploadFile = File(...)):
+    """
+    Upload a document (PDF, DOCX, TXT, MD, CSV, HTML).
+    The file is chunked, embedded, and stored in Qdrant.
+    Re-uploading the same filename replaces the previous version.
+    """
+    try:
+        log("=" * 70)
+        log(f"UPLOAD | file={file.filename}")
 
-    intent = detect_intent(query)
+        content = await file.read()
+        log(f"Read {len(content):,} bytes")
 
-    if intent == "greeting":
+        text = extract_text(filename=file.filename, content=content)
+        log(f"Extracted {len(text):,} characters")
+
+        result = ingest_document(text=text, filename=file.filename)
+        log(f"Ingestion complete | chunks={result.get('chunks', 0)}")
+
         return {
             "status": "success",
-            "answer": "Hello! 👋 How can I help you today?"
+            "file": file.filename,
+            "chunks": result.get("chunks", 0),
         }
 
+    except Exception as exc:
+        log(f"UPLOAD ERROR | {exc}")
+        raise HTTPException(status_code=500, detail=str(exc))
 
-    # 🧠 If not small talk, use RAG-based answer
-    try:
-        answer = generate_answer(query)
-        return {"status": "success", "answer": answer}
-    except Exception as e:
-        return {"status": "error", "answer": f"⚠️ Error: {str(e)}"}
 
-@app.post("/clear_store")
-async def clear_store():
+# ─────────────────────────────────────────────
+# List indexed files
+# ─────────────────────────────────────────────
+
+@app.get("/files", tags=["Y0 Ask"])
+def list_files():
     """
-    Clears all old stored content in ChromaDB.
+    Return all filenames currently indexed in Qdrant.
     """
     try:
-        msg = clear_vector_store()
-        return {"status": "success", "message": msg}
-    except Exception as e:
-        return {"status": "error", "message": f"⚠️ Error: {str(e)}"}
-    
+        files = list_indexed_files()
+        log(f"FILES | {len(files)} indexed")
+        return {"status": "success", "files": files}
+    except Exception as exc:
+        log(f"FILES ERROR | {exc}")
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+# ─────────────────────────────────────────────
+# Delete indexed document
+# ─────────────────────────────────────────────
+
+@app.delete("/documents", tags=["Y0 Ask"])
+def delete_document(data: DeleteDocumentRequest):
+    """
+    Delete one indexed document from Qdrant by the filename used at upload time.
+
+    Example:
+    ```json
+    { "file_name": "policy.pdf" }
+    ```
+    """
+    try:
+        filename = data.file_name.strip()
+        if not filename:
+            raise HTTPException(status_code=400, detail="file_name is required")
+
+        log("=" * 70)
+        log(f"DELETE DOCUMENT | file={filename}")
+        delete_file_points(filename)
+        log(f"DELETE OK | file={filename}")
+
+        return {
+            "status": "success",
+            "file_name": filename,
+            "message": "Document deleted from Qdrant.",
+        }
+
+    except HTTPException:
+        raise
+    except Exception as exc:
+        log(f"DELETE ERROR | {exc}")
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+# ─────────────────────────────────────────────
+# Ask
+# ─────────────────────────────────────────────
+
+@app.post("/ask", tags=["Y0 Ask"])
+def ask(data: AskRequest):
+    """
+    Ask a question against all uploaded documents indexed in Qdrant.
+
+    - **question** (required): The question to answer.
+
+    Example:
+    ```json
+    { "question": "What is the refund policy?" }
+    ```
+    """
+    try:
+        log("=" * 70)
+        log(f"ASK | question={data.question!r} | files=all")
+
+        response = ask_question(
+            question=data.question,
+            file_names=None,
+        )
+
+        log(f"ASK OK | sources={len(response.get('sources', []))}")
+        return response
+
+    except Exception as exc:
+        log(f"ASK ERROR | {exc}")
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+# ─────────────────────────────────────────────
+# Ask streaming
+# ─────────────────────────────────────────────
+
+@app.post("/ask/stream", tags=["Y0 Ask"])
+def ask_stream(data: AskRequest):
+    """
+    Stream a safe assistant answer as Server-Sent Events.
+    """
+    def event_generator():
+        try:
+            log("=" * 70)
+            log(f"ASK STREAM | question={data.question!r} | files=all")
+            for event in stream_ask_events(question=data.question, file_names=None):
+                yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+            log("ASK STREAM OK")
+        except Exception as exc:
+            log(f"ASK STREAM ERROR | {exc}")
+            error_event = {
+                "type": "error",
+                "message": "I couldn’t complete that request. Please try again.",
+            }
+            yield f"data: {json.dumps(error_event, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 

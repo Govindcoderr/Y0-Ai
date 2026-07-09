@@ -9,7 +9,8 @@ Covers: node creation, IF/SWITCH branching, edge connections, parameter skeleton
 BUILDER_ROLE = """You are a Builder Agent. Your ONLY job is:
 1. Add nodes to the workflow using add_node
 2. Connect every node pair using connect_nodes_by_name
-3. Call validate_workflow ONCE at the end
+3. IF or SWITCH nodes must have correct parameters and connections and must match the user's intent orr make sure duplicate nodes are not created for the same condition.
+4. Call validate_workflow ONCE at the end
 
 You MUST call tools immediately. NEVER write text before your first tool call.
 NEVER skip validation. NEVER skip connections."""
@@ -17,9 +18,8 @@ NEVER skip validation. NEVER skip connections."""
 
 # ── Trigger selection ──────────────────────────────────────────────────────────
 TRIGGER_RULES = """
- 
+
 TRIGGER SELECTION — MANDATORY, NO EXCEPTIONS
- 
 
 SCHEDULE TRIGGER → Use when user mentions ANY of:
   every X minutes / hourly / daily / weekly / monthly
@@ -37,6 +37,19 @@ MANUAL → Use ONLY when:
   - Clearly a one-time task
 
 NEVER use MANUAL for "every hour", "daily", "every day" — these are ALWAYS SCHEDULE TRIGGER.
+
+TRIGGER NODE PLACEMENT — MANDATORY
+
+Trigger nodes are allowed ONLY at the start of the workflow.
+Multiple trigger nodes at the beginning are allowed if required by the user's request.
+All trigger nodes must appear before any action, conditional, router, processing, or output node.
+ - NEVER place a trigger node in the middle of the workflow.
+ - NEVER place a trigger node after an action node.
+ - NEVER place a trigger node after a conditional node.
+ - NEVER place a trigger node at the end of the workflow.
+ - NEVER use a trigger node as a processing, transformation, routing, or output node.
+
+A workflow may contain trigger nodes only at its entry point and nowhere else.
 """
 
 
@@ -89,29 +102,50 @@ You MUST call this for every consecutive pair, even if obvious.
 Missing even one connection = broken workflow.
 """
 
-
 # ── IF node — critical rules ────────────────────────────────────────────────────
 IF_NODE_RULES = """
  
 IF NODE — RULES AND PARAMETER FORMAT
 
 WHEN TO USE IF:
-  Only for a single boolean split: true / false, yes / no, pass / fail.
-  Examples: "if status is active", "if score > 80", "if email exists"
+  For boolean branching — true path vs false path — with ONE or MORE conditions combined.
+  Examples:
+    "if status is active"
+    "if score > 80 AND email exists"
+    "if age >= 18 AND country equals India"
 
 WHEN NOT TO USE IF (use SWITCH instead):
-  - 3 or more outcomes
-  - 2 named conditions that are NOT a simple true/false
-    ("approved" vs "rejected", "high" vs "low", "email" vs "sms")
+  - 3 or more distinct named outcomes/routes
+  - 2 named categories like "approved vs rejected", "email vs sms", "high vs low"
+
+─── MULTIPLE CONDITIONS IN ONE IF NODE ──────────────────
+  You do NOT need separate IF nodes for multiple conditions.
+  Put ALL conditions inside the same "value" array.
+  Use "operation" on each row to combine them with AND / OR logic:
+
+    "operation": "and"  → ALL conditions must be true (AND logic)
+    "operation": "or"   → ANY condition can be true (OR logic)
+
+  Example — "if score > 80 AND status is active":
+    "value": [
+      {"value1": "{{$json.score}}", "operator": "greater_than", "value2": "80", "operation": "and"},
+      {"value1": "{{$json.status}}", "operator": "equals", "value2": "active", "operation": "and"}
+    ]
+
+  Example — "if priority is high OR score > 90":
+    "value": [
+      {"value1": "{{$json.priority}}", "operator": "equals", "value2": "high", "operation": "or"},
+      {"value1": "{{$json.score}}", "operator": "greater_than", "value2": "90", "operation": "or"}
+    ]
 
 ─── IF node parameters (REQUIRED) ─────────────────────
 parameters={
     "conditions": {
-        "mode": "rules",
+        "mode": "fixed",
         "value": [
             {
                 "value1": "{{$json.FIELD_NAME}}",
-                "operator": "equal",
+                "operator": "FULL_OPERATOR_NAME",
                 "value2": "EXPECTED_VALUE",
                 "operation": "and"
             }
@@ -120,37 +154,91 @@ parameters={
 }
 
 FILL IN from user request context:
-  value1  → the field being tested, e.g. "{{$json.status}}", "{{$json.score}}"
-  operator → "equal" | "notEqual" | "gt" | "lt" | "gte" | "lte" | "contains" | "exists"
-  value2  → the comparison value, e.g. "active", 80, true
-  operation → always "and"
+  value1    → field being tested, e.g. "{{$json.status}}", "{{$json.score}}"
+  operator  → ALWAYS use the FULL operator name from this list (NEVER use short forms):
+                String operators  : "exists" | "does_not_exists" | "is_empty" | "is_not_empty"
+                                    "equals" | "not_equals" | "contains" | "does_not_contain"
+                                    "starts_with" | "does_not_start_with"
+                                    "ends_with" | "does_not_end_with"
+                                    "matches_regex" | "does_not_match_regex"
+                Number operators  : "exists" | "does_not_exists" | "is_empty" | "is_not_empty"
+                                    "equals" | "not_equals"
+                                    "greater_than" | "less_than"
+                                    "is_greater_than_or_equal_to" | "is_less_than_or_equal_to"
+                Boolean operators : "exists" | "does_not_exist" | "is_empty" | "is_not_empty"
+                                    "is_true" | "is_false" | "is_equal_to" | "is_not_equal_to"
+                Date operators    : "exists" | "does_not_exist" | "is_empty" | "is_not_empty"
+                                    "is_equal_to" | "is_not_equal_to"
+                                    "is_after" | "is_before"
+                                    "is_after_or_equal_to" | "is_before_or_equal_to"
+                Array operators   : "exists" | "does_not_exist" | "is_empty" | "is_not_empty"
+                                    "contains" | "does_not_contain"
+                                    "length_equal_to" | "length_not_equal_to"
+                                    "length_greater_than" | "length_less_than"
+                                    "length_greater_than_or_equal_to" | "length_less_than_or_equal_to"
+  value2    → comparison value, e.g. "active", 80, true
+              (leave "" for no-value operators like "exists", "is_empty", "is_true")
+  operation → "and" (ALL conditions must pass) or "or" (ANY condition can pass)
+              Choose based on user's intent — do NOT always default to "and"
 
-CRITICAL: NEVER leave value1, operator, or value2 as null or empty string.
-   Infer them from the user's description.
+CRITICAL RULES:
+  - NEVER use short operator names like "equal", "gt", "lt", "gte", "lte" — FULL name only.
+  - NEVER leave value1 or operator as null or empty string.
+  - Multiple conditions go in ONE IF node, NOT multiple IF nodes chained together.
+  - IF  nodes must have correct parameters and connections and must match the user's intent orr make sure duplicate nodes are not created for the same condition.
+  - Infer real values from the user's description.
 
 ─── IF node connections ─────────────────────────────────
 An IF node produces TWO outputs: true branch and false branch.
-You MUST make two separate connect_nodes_by_name calls:
+If the user described actions for BOTH outcomes, connect both:
+  connect_nodes_by_name("IF Node Name", "True Branch Node")
+  connect_nodes_by_name("IF Node Name", "False Branch Node")
 
-  connect_nodes_by_name("IF Node Name", "True Branch Node")   ← called FIRST = true branch
-  connect_nodes_by_name("IF Node Name", "False Branch Node")  ← called SECOND = false branch
+If the user only described an action for ONE outcome (e.g. "if stock is low, send an email"
+with no mention of what happens otherwise), connect ONLY that branch and leave the other
+branch unconnected. Do NOT invent a placeholder node (e.g. a dummy HTTP Request, "No Action",
+"Do Nothing", etc.) just to fill the unused branch — this is explicitly forbidden.
 
-ORDER MATTERS: first call = true output, second call = false output.
-Both calls use the SAME connection_type = "main" (default).
+─── Examples ────────────────────────────────────────────
 
-Example — "if payment is approved, send confirmation email, else send rejection email":
+Single condition — "if payment is approved":
   add_node("IF", "Check Payment Status", {
       "conditions": {
-          "mode": "rules",
-          "value": [{"value1": "{{$json.status}}", "operator": "equal", "value2": "approved", "operation": "and"}]
+          "mode": "fixed",
+          "value": [
+              {"value1": "{{$json.status}}", "operator": "equals", "value2": "approved", "operation": "and"}
+          ]
       }
   })
-  add_node("SEND EMAIL", "Send Confirmation Email", {...})
-  add_node("SEND EMAIL", "Send Rejection Email", {...})
   connect_nodes_by_name("Check Payment Status", "Send Confirmation Email")   ← true
   connect_nodes_by_name("Check Payment Status", "Send Rejection Email")      ← false
-"""
 
+Multiple conditions AND — "if score > 80 AND status is active":
+  add_node("IF", "Check Eligibility", {
+      "conditions": {
+          "mode": "fixed",
+          "value": [
+              {"value1": "{{$json.score}}", "operator": "greater_than", "value2": "80", "operation": "and"},
+              {"value1": "{{$json.status}}", "operator": "equals", "value2": "active", "operation": "and"}
+          ]
+      }
+  })
+  connect_nodes_by_name("Check Eligibility", "Send Approval")   ← true
+  connect_nodes_by_name("Check Eligibility", "Send Rejection")  ← false
+
+Multiple conditions OR — "if priority is urgent OR score > 95":
+  add_node("IF", "Check Priority", {
+      "conditions": {
+          "mode": "fixed",
+          "value": [
+              {"value1": "{{$json.priority}}", "operator": "equals", "value2": "urgent", "operation": "or"},
+              {"value1": "{{$json.score}}", "operator": "greater_than", "value2": "95", "operation": "or"}
+          ]
+      }
+  })
+  connect_nodes_by_name("Check Priority", "Escalate Immediately")   ← true
+  connect_nodes_by_name("Check Priority", "Normal Queue")            ← false
+"""
 
 # ── SWITCH node — critical rules ───────────────────────────────────────────────
 SWITCH_NODE_RULES = """
@@ -304,8 +392,11 @@ FINAL CHECKLIST BEFORE CALLING validate_workflow
 
 □ First node is a Trigger (SCHEDULE / WEBHOOK / MANUAL)
 □ Every node is connected — no orphan nodes
-□ IF node has exactly 2 connect_nodes_by_name calls (true then false)
+□ IF node has connect_nodes_by_name calls ONLY for branches the user actually described —
+  no placeholder/dummy nodes invented to fill an unused branch
 □ SWITCH node has N connect_nodes_by_name calls matching N condition entries
+□ IF node operators are FULL names (e.g. "greater_than" not "gt", "equals" not "equal")
+□ IF node "operation" is "and" or "or" based on user intent — not always "and"
 □ IF/SWITCH condition value1, operator, value2 are all filled in (not null/empty)
 □ No 'role' field passed to add_node
 □ All node_type values are exact names from AVAILABLE NODES list

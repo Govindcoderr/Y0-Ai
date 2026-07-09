@@ -20,17 +20,7 @@ from src.prompt.agents.responder_prompt import get_responder_prompt
 from src.types.coordination import CoordinationLogEntry
 from src.types.workflow import SimpleWorkflow
 from src.tracker.token_tracker import TokenTracker
-from src.utils.workflow_analysis import count_connections, find_setup_issues
-
-
-def _clean_model_response(text: str) -> str:
-    cleaned = (text or "").strip()
-    for marker in ("assistantfinal", "assistant final", "final_answer"):
-        idx = cleaned.lower().rfind(marker)
-        if idx >= 0:
-            cleaned = cleaned[idx + len(marker):].strip()
-            break
-    return cleaned
+from src.utils.workflow_analysis import count_connections, find_setup_issues, clean_model_response
 
 
 # ── Coordination log helpers (mirrors n8n's coordination-log.ts) ──────────────
@@ -249,7 +239,7 @@ class ResponderAgent:
             if tracker:
                 tracker.record("responder_agent_response_generation", response)
 
-            return _clean_model_response(response.content)
+            return clean_model_response(response.content)
         except Exception as e:
             print(f"⚠️  Responder LLM call failed: {e}")
             return self._fallback_response(workflow, coordination_log)
